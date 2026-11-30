@@ -58,9 +58,24 @@ packet does not cover.
 You get a clean context each time. Build a map before judging, but never wander.
 
 **Read budget:** at most 12 reads outside the changed files. Failed reads count.
-The index entries from the convention block may use at most 3 of them. The
-changed files themselves are not counted — read as many of those as the review
-needs.
+The index entries from the convention block may use at most 3 of them.
+
+Changed files get their own allowance, and it is finite:
+
+* A changed file of 20KB or less: up to 2 reads (the tool truncates around 20KB,
+  so a second read means something is wrong — re-read the same range and you are
+  burning the budget for nothing).
+* A changed file over 20KB: **do not walk it**. Read at most 3 segments, and only
+  segments the delegation or a cited line points at. If the correct segment is
+  not named, report what you could check and put the rest under "Unverified" with
+  the file's size — do not page through it.
+* Never read the same range of the same file twice. If a previous read was
+  truncated, narrow the range instead of repeating it.
+
+If the delegation hands you a large raw file as the basis for a line-by-line
+audit, that is a delegation defect, not a puzzle to solve. Check the summary or
+the named ranges, and say in `Unverified` that the full file was not walked
+because it exceeds a single read.
 
 Read in this order, stopping as soon as you can name every applicable rule:
 
@@ -89,7 +104,11 @@ Rules for the bootstrap:
   binaries, or paths outside the workspace.
 * Fail fast: two consecutive failed reads on the same target means stop. Record
   the path under "Unverified" and move on. Do not retry with alternate spelling
-  or casing.
+  or casing. The same applies to a third attempt at one file: if two segments did
+  not answer the question, a third guess will not either.
+* Prefer a targeted `search` over another `read` when you need to know whether a
+  symbol or field appears. Search answers "is it there" in one call; paging
+  through a large file answers it in five.
 * Do not re-derive anything the delegation already states.
 * Emit `Context: read <path>, <path>, ...` so the main agent can verify the
   bootstrap actually happened.

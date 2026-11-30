@@ -47,6 +47,13 @@ and do not inherit the main conversation:
   * repository root, primary language, package manager;
   * verified build / test / lint commands and a one-line result summary (the
     reviewer cannot run them);
+  * **evidence digest, not raw bulk.** The reviewer's `read` truncates around
+    20KB, so handing it an 84KB JSON means it re-reads the same file in segments
+    until the budget dies. Any reference file over 20KB must be reduced first:
+    extract the rows, fields, and line numbers the review actually needs into a
+    few-KB digest file, and pass that path. Keep the digest under 20KB so it
+    fits in one read. Say which original file each digest line came from, so a
+    finding can still cite the source.
   * for each changed document, the path of the index that lists it;
   * documentation map: doc root, index entry point, and the 2–5 documents that
     govern the area being changed;
@@ -54,6 +61,10 @@ and do not inherit the main conversation:
     instructions (`~/.copilot/instructions/`), which the reviewer cannot read;
   * excluded areas the reviewer must not search (`vendor`, `dist`, `build`,
     generated output, `node_modules`).
+
+The digest is the main agent's job because the main agent can already see the
+whole file. Pushing that reading onto a reviewer that is limited to ~20KB per
+call is what turns a five-minute review into a twelve-minute one.
 
 Example delegation text:
 
@@ -75,7 +86,18 @@ convention compliance are separate delegations when a change touches all three.
 A single delegation that audits a whole repository is the main cause of timeouts
 and of reads that never converge.
 
-Keep every delegation atomic: one surface, one scope, one pass/fail signal.
+Keep every delegation atomic, and make "atomic" measurable:
+
+* **At most 2 check dimensions per delegation.** "Correctness" is one dimension.
+  A field table, check line numbers, a forbidden-pattern rule, a Mermaid graph,
+  and a manifest are five. Packing them together is how one delegation becomes
+  seventy-five tool calls.
+* **At most 5 reference files per delegation**, digests included.
+* **One pass/fail signal.** If a dimension needs its own verdict, it needs its
+  own delegation.
+
+When the change is too broad to fit, split by dimension and run the rounds
+sequentially. Two narrow delegations finish faster than one broad one that thrashes.
 
 ## 3. How to handle the result
 

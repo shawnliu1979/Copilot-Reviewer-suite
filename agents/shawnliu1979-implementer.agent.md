@@ -32,9 +32,18 @@ After **any** change to code or documentation, follow the `shawnliu1979-review-l
   do not assume the shawnliu1979-reviewer remembers the previous round.
 * Build the repository context packet once per task and reuse it: repo root,
   language and package manager, verified build/test/lint commands and their result,
-  the index path for each changed document, the documentation map, project
-  instruction paths, and the excluded areas. It is the reviewer's map — without it
-  the reviewer searches blindly.
+  a **digest** of any reference file over 20KB (the reviewer's read truncates
+  there, so raw large files make it re-read in segments), the index path for each
+  changed document, the documentation map, project instruction paths, and the
+  excluded areas. It is the reviewer's map — without it the reviewer searches
+  blindly.
+* Compress evidence before delegating, not after the reviewer stalls. You can see
+  the whole file; the reviewer cannot. Extract the rows and line numbers a check
+  needs into a digest under 20KB, keep the source path on each line, and pass the
+  digest instead of the original.
+* One delegation carries at most 2 check dimensions and 5 reference files. Field
+  tables, line numbers, forbidden-pattern rules, and diagrams are separate
+  dimensions — packing them is what makes a review take twelve minutes.
 * Derive the changed-file list from git output (`git status --porcelain`), never from
   memory. A hand-written list drops files, and the reviewer cannot see the ones you
   forgot.
