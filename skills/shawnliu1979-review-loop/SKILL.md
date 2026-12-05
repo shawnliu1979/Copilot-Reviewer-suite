@@ -1,6 +1,6 @@
 ---
 name: shawnliu1979-review-loop
-description: "Run after ANY code or documentation change. Delegates a read-only review to the shawnliu1979-reviewer subagent, applies confirmed findings, and re-reviews until REVIEW: PASS or 3 rounds. Use whenever files are created, modified, or deleted, including small edits. Owner: shawnliu1979."
+description: "Review protocol for the shawnliu1979-implementer agent: after a change, delegate read-only review to the shawnliu1979-reviewer subagent, apply confirmed findings, re-review until REVIEW: PASS or 3 rounds, skipping trivial changes. Load only for reviewing a finished change — never for implementing or analyzing. Owner: shawnliu1979."
 argument-hint: '[optional: task summary or changed files]'
 ---
 
@@ -12,11 +12,28 @@ automatic loading when a request involves changing files.
 
 ## 1. When to run
 
-Run once per completed implementation step — after files change, before reporting
-the task as done. This includes documentation-only changes. Do not run it before
-any change exists.
+Run **once per completed implementation step**, before reporting the task as done.
+
+Not every change needs a full round. Match the effort to the risk:
+
+| Change | Review |
+|---|---|
+| Typo, comment, formatting, a one-line config value | **Skip the loop.** State that you skipped it and why. |
+| Localized change: one file, no public API, no data shape | **One round**, no re-review unless a `critical` finding appears. |
+| New behavior, API change, security-relevant, cross-file refactor | **Full loop** (up to 3 rounds). |
+| Documentation-only | One round against the documentation dimensions. |
+
+Skipping is a decision you make and report, not a silent omission. The loop is
+for catching defects, not for demonstrating diligence — every round costs a full
+subagent context.
+
+Do not run it before any change exists.
 
 ## 2. How to delegate
+
+> **If you are a subagent that was handed a coding task, this is a mistake.** The
+> agent that spawned you should have done the work itself: analysis plus editing
+> belongs in one context. Report the mistake and stop rather than re-analyzing.
 
 Ask for the **shawnliu1979-reviewer** subagent by name in natural language. The Copilot harness
 delegates via its native `task` tool; you do not construct the tool call yourself.
@@ -172,6 +189,17 @@ deliberately conservative.
 
 ## 5. Guardrails
 
+* **Delegate once, not once per file.** The reviewer gets the whole change in one
+  call. Three delegations for three files triples the cost and finds the same
+  problems.
+* **Truncate the context you pass.** The packet carries paths and digests, not file
+  bodies. Pasting a full file into the delegation prompt pays for it twice: once in
+  your context, once in the reviewer's.
+* **Do not re-supply unchanged context on a second round.** Send only what the fixes
+  touched plus the previous findings. A full re-brief every round is the single
+  largest avoidable cost in a 3-round loop.
+* **Stop at PASS.** Do not run a confirmation round after `REVIEW: PASS`, and do not
+  start a round just because a previous one was skipped.
 * The shawnliu1979-reviewer is read-only by construction (`tools: ['read', 'search']`). Do not
   ask it to fix anything, and do not try to widen its tools to make it do so.
 * Instructions are guidance, not enforcement. Verify in the tool activity that a

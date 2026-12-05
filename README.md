@@ -8,6 +8,7 @@
 * **审查者动不了手。** reviewer 只有 `read` / `search` 两个工具，想改也改不了，不会顺手改坏代码。
 * **结果可判定。** 输出以 `REVIEW: PASS` 或 `REVIEW: FINDINGS (n)` 结尾，主 agent 和人都能一眼看出过没过。
 * **规约可落地。** 你在项目根 README 里登记规约文件，reviewer 就按你项目的规矩审，而不是套用通用口味。
+* **不会重复劳动。** 分析、改代码、跑命令都在主 agent 一个上下文里完成，只有 review 交给子 agent。`shawnliu1979-implementer` 禁止被当作子 agent 拉起，避免「你分析一遍、子 agent 再分析一遍」。
 * **不依赖外部服务。** 全部能力来自 Copilot harness 内置工具，不需要 MCP，不出网。
 * **不会跑偏。** 委派带仓库上下文包与读取预算，reviewer 有明确入口，不会到处乱找。
 
@@ -102,8 +103,10 @@ chmod +x install.sh       # 只需一次
 
 ## 4. 使用方式
 
-* **推荐**：Agent 下拉框选 `shawnliu1979-implementer`，正常下任务。它固定加载调用协议，每次改动后自动委派 reviewer，修复 → 再审，直到 `REVIEW: PASS` 或满 3 轮。
+* **推荐**：Agent 下拉框选 `shawnliu1979-implementer`，正常下任务。**分析、规划、改代码、跑命令全部在它自己上下文里完成**，只有 review 才委派给 reviewer。它固定加载调用协议，改动完成后自动审查，直到 `REVIEW: PASS` 或满 3 轮。
+* **不要用默认 agent 去"委派 implementer 改代码"**。`shawnliu1979-implementer` 带 `disable-model-invocation: true`，模型不能把它当子 agent 拉起，只能由你在下拉框里选。这是刻意的：两个 agent 各读一遍同样的文件再得出同样结论，等于把分析成本付两遍。
 * **不切 agent**：保持通用 agent，在任务里显式写 `/shawnliu1979-review-loop`，或直接写「完成后委派 shawnliu1979-reviewer 子 agent 审查」。
+* **小改动可以跳过审查**。协议按风险分级：拼写/注释/格式/单行配置值跳过并说明原因；单文件局部改动跑一轮；新行为、API 变更、安全相关、跨文件重构才跑完整 3 轮。跳过是一个要报告的决定，不是静默省略。
 * Skill 的 `description` 支持按相关性自动加载，但「发现 ≠ 保证每次都调用」。要可靠触发，请显式点名并使用全名。
 
 **装好之后还有一步**：若希望 reviewer 按你项目的规约审查，需要在项目根 README 里登记规约索引，见下一节。不登记不会报错，但规约检查会整体跳过。
@@ -162,7 +165,7 @@ END agent-review-conventions -->
 
 ## 6. 已知限制
 
-1. **指令是软约束。** 官方原话：*Instructions guide the model. They don't guarantee compliance*。若发现主 agent 跳过 review，用工具活动记录确认，并在任务 prompt 里显式点名。真正硬的只有 `tools` 白名单。
+1. **指令是软约束。** 官方原话：*Instructions guide the model. They don't guarantee compliance*。若发现主 agent 跳过 review，用工具活动记录确认，并在任务 prompt 里显式点名。真正硬的只有 `tools` 白名单与 `disable-model-invocation`。
 2. **单次 `read` 约 20KB 截断。** 更大的文件会被切成多段。协议要求超过 20KB 的参考文件先由主 agent 压成摘要，否则 reviewer 会反复分段读，表现为响应很慢。
 3. **子 agent 超时没有统一开关。** Copilot CLI 的 `/subagents` 提供 `timeoutSeconds`、`maxConcurrentSubagents`、`maxTotalSubagents`、`maxAiCredits`；VS Code 侧是否有等价面板未确认。agent body 与 skill 都设置不了，只能靠协议兜底（重试一次、记入 Unverified、计入 3 轮上限）。
 4. **`chat.agent.maxRequests` 默认 25**，是整轮请求预算而非 review 轮次。循环反复会撞上并被截断，而不是优雅收尾。
@@ -173,7 +176,24 @@ END agent-review-conventions -->
 
 设计取舍与字段兼容性说明见 [docs/DESIGN.md](./docs/DESIGN.md)。
 
-## 7. 文件职责一览
+## 7. 节省 token
+
+这套件天然比不用它贵，因为 review 要额外开一个上下文。以下几处是可控成本，按影响从大到小排：
+
+| 做法 | 效果 |
+|---|---|
+| 小改动跳过 review 循环 | 最大的一笔。拼写、注释、格式改完直接报结论并说明跳过原因 |
+| 变更文件清单用 `git status --porcelain` 的输出 | 避免来回补文件、反复重发上下文 |
+| 一个改动只委派一次，不要按文件拆 | 三次委派 = 三份系统提示 + 三份上下文包 |
+| 第二、三轮只发「改动部分 + 上轮结论」 | 不要每轮重发完整上下文包，这是 3 轮循环里最大的可避免开销 |
+| 参考文件超过 20KB 先压成摘要 | 否则 reviewer 反复分段读同一文件，读的每一次都算 token |
+| 单次委派 ≤2 个核对维度、≤5 个参考文件 | 维度越多，reviewer 的探索越多，工具调用呈平方增长 |
+| 委派文本里只放路径，不要贴文件全文 | 贴进委派的内容会被计两次：一次给你，一次给 reviewer |
+| `REVIEW: PASS` 后立刻停 | 不要跑「确认轮」，也不要因为上一轮跳过了就补一轮 |
+
+另外，reviewer 的模型可单独指定（CLI 下 `/subagents` 的 model 项）。给 review 指一个便宜但 tool-calling 稳定的模型，通常比给主 agent 降级更划算——主 agent 降级会拉长分析、抵消省下的钱。
+
+## 8. 文件职责一览
 
 | 文件 | 职责 |
 |---|---|
@@ -186,7 +206,7 @@ END agent-review-conventions -->
 | `LICENSE` | GPL-3.0 官方许可原文 |
 | `.gitignore` | 忽略 macOS 杂项、编辑器临时文件与脚本日志 |
 
-## 8. 许可证
+## 9. 许可证
 
 本项目以 **GNU General Public License v3.0（GPL-3.0）** 发布，完整条款见根目录 [LICENSE](./LICENSE)。GPL-3.0 是强 copyleft 许可：分发本项目或其衍生作品时，须以同一许可提供完整对应源码并保留版权与许可声明；不提供任何担保。若需并入闭源分发，须另行取得版权持有人的书面许可。
 
