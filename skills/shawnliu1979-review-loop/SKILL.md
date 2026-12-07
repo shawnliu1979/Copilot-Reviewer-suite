@@ -1,6 +1,6 @@
 ---
 name: shawnliu1979-review-loop
-description: "Review protocol for the shawnliu1979-implementer agent: after a change, delegate read-only review to the shawnliu1979-reviewer subagent, apply confirmed findings, re-review until REVIEW: PASS or 3 rounds, skipping trivial changes. Load only for reviewing a finished change — never for implementing or analyzing. Owner: shawnliu1979."
+description: "Review completed changes by risk and size; delegate bounded batches to the read-only reviewer, report incomplete work for resumption, and skip only qualifying trivial changes. Owner: shawnliu1979."
 argument-hint: '[optional: task summary or changed files]'
 ---
 
@@ -12,22 +12,39 @@ automatic loading when a request involves changing files.
 
 ## 1. When to run
 
-Run **once per completed implementation step**, before reporting the task as done.
+After the implementation is complete, count this task's changed files and added
+plus deleted lines, including new, deleted and renamed files. Use the actual
+task diff, including staged, unstaged and untracked work as applicable; exclude
+unrelated existing changes. If counts cannot be established, including for
+binary changes, do not use the trivial-change exemption.
 
-Not every change needs a full round. Match the effort to the risk:
+Skip review only if all of these are true: exactly one file, at most 20 changed
+lines, and only spelling, comments, formatting or documentation that cannot
+affect behavior. State the reason for skipping. Any runtime logic, behavioral
+configuration, feature, API, data or security change requires review even if
+it changes one line. Review all other changes too. An explicit user request
+for review always overrides the exemption.
 
-| Change | Review |
-|---|---|
-| Typo, comment, formatting, a one-line config value | **Skip the loop.** State that you skipped it and why. |
-| Localized change: one file, no public API, no data shape | **One round**, no re-review unless a `critical` finding appears. |
-| New behavior, API change, security-relevant, cross-file refactor | **Full loop** (up to 3 rounds). |
-| Documentation-only | One round against the documentation dimensions. |
+## 1.1 Batches and completion
 
-Skipping is a decision you make and report, not a silent omission. The loop is
-for catching defects, not for demonstrating diligence — every round costs a full
-subagent context.
+Partition all changed lines into batches of at most 3 changed files and 200
+added plus deleted lines. Split large files by change hunks or, when one hunk
+exceeds 200 lines, into contiguous ranges with enough surrounding context.
+Keep related changes together when possible. If a safe split is impossible,
+stop and report the uncovered scope; do not pretend it was reviewed.
 
-Do not run it before any change exists.
+Each batch has its own maximum of 3 delegations, including retries, and a
+shared total of 12 reads and 3 targeted searches across those delegations.
+Failed calls count. Include the remaining budget and the batch's changed
+paths, line ranges and previously read ranges in each delegation; preserve the
+full task inventory and coverage plan for the main agent. Track completed and pending batches. When
+more than 2 review dimensions or 5 reference files are necessary, split the
+coverage into separate batches without dropping any required dimension.
+
+Start each batch with one review. Verify and fix valid findings, then re-review
+the affected batch within its remaining budget. A batch passes only when its
+entire assigned scope has been checked and the reviewer returns `REVIEW: PASS`.
+Overall review passes only when every required batch passes.
 
 ## 2. How to delegate
 
@@ -41,22 +58,17 @@ delegates via its native `task` tool; you do not construct the tool call yoursel
 Always use the full prefixed name. Do not shorten it to a bare "reviewer" — that
 name is not unique and may resolve to a different agent from a repository or plugin.
 
-Project conventions are the reviewer's own responsibility. It reads the convention
-index in the workspace-root README and only the files listed there. You supply
-paths and user-level instruction text, never a summary of the rules — pasting a
-digest makes the reviewer judge your paraphrase instead of the source. This
-applies to code and documentation alike. If the index is absent, the reviewer
-skips convention checking silently — do not treat that as a failed review and do
-not start an extra round because of it.
+Project conventions are the reviewer's own responsibility. Supply paths and
+applicable user-level instruction text; the reviewer checks source clauses
+within the batch budget. If the convention index is absent, skip that index,
+not any other explicitly supplied applicable instructions.
 
 Every delegation MUST include these five items, because subagent calls are stateless
 and do not inherit the main conversation:
 
 * **Change summary** — what was changed in this round and why.
-* **Changed files** — explicit paths, including newly created or deleted ones.
-  Derive the list from git (`git status --porcelain`, or
-  `git diff --name-status <base>`), never from memory. Paste the command output.
-  A hand-written list is how files go missing.
+* **Changed files** — the current batch's explicit paths and changed ranges,
+  derived from the task diff, plus enough inventory to identify pending batches.
 * **Previous findings** — the prior round's findings and, for each, whether it was
   fixed or dismissed with a reason. Write "first round" when there is no prior round.
 * **Scope** — what to review, and what is explicitly out of scope.
@@ -64,13 +76,9 @@ and do not inherit the main conversation:
   * repository root, primary language, package manager;
   * verified build / test / lint commands and a one-line result summary (the
     reviewer cannot run them);
-  * **evidence digest, not raw bulk.** The reviewer's `read` truncates around
-    20KB, so handing it an 84KB JSON means it re-reads the same file in segments
-    until the budget dies. Any reference file over 20KB must be reduced first:
-    extract the rows, fields, and line numbers the review actually needs into a
-    few-KB digest file, and pass that path. Keep the digest under 20KB so it
-    fits in one read. Say which original file each digest line came from, so a
-    finding can still cite the source.
+  * For references over 20KB, identify relevant source ranges or prepare a
+    small digest with original paths and line numbers. The reviewer must verify
+    important claims against the original source.
   * for each changed document, the path of the index that lists it;
   * documentation map: doc root, index entry point, and the 2–5 documents that
     govern the area being changed;
@@ -79,31 +87,22 @@ and do not inherit the main conversation:
   * excluded areas the reviewer must not search (`vendor`, `dist`, `build`,
     generated output, `node_modules`).
 
-The digest is the main agent's job because the main agent can already see the
-whole file. Pushing that reading onto a reviewer that is limited to ~20KB per
-call is what turns a five-minute review into a twelve-minute one.
-
 Example delegation text:
 
 ```
 Delegate to the shawnliu1979-reviewer subagent. Read-only review, do not edit files.
 Change summary: <...>
-Changed files: <pasted git status --porcelain>
+Changed files and ranges for this batch: <...>
 Previous findings and disposition: <... / first round>
-Scope: review only these changes; ignore unrelated pre-existing code.
+Scope: <batch and dimensions>; ignore unrelated pre-existing code.
+Remaining batch budget and previously read ranges: <...>
 Repository context packet: <...>
-Return findings in the specified format, include the Context: line, and end with
-REVIEW: PASS or REVIEW: FINDINGS (n).
+Return findings and coverage in the specified format, including Context and a verdict.
 ```
 
 ## 2.1 One delegation, one review surface
 
-Split by surface, not by file count: correctness, documentation consistency, and
-convention compliance are separate delegations when a change touches all three.
-A single delegation that audits a whole repository is the main cause of timeouts
-and of reads that never converge.
-
-Keep every delegation atomic, and make "atomic" measurable:
+Keep every batch within the limits in §1.1 and every delegation atomic:
 
 * **At most 2 check dimensions per delegation.** "Correctness" is one dimension.
   A field table, check line numbers, a forbidden-pattern rule, a Mermaid graph,
@@ -113,16 +112,17 @@ Keep every delegation atomic, and make "atomic" measurable:
 * **One pass/fail signal.** If a dimension needs its own verdict, it needs its
   own delegation.
 
-When the change is too broad to fit, split by dimension and run the rounds
-sequentially. Two narrow delegations finish faster than one broad one that thrashes.
+Split by dimension when necessary and track each batch's coverage separately.
 
 ## 3. How to handle the result
 
-* `REVIEW: PASS` — stop the loop and report completion, including anything the
-  shawnliu1979-reviewer listed under "Unverified".
+* `REVIEW: PASS` — mark this batch complete only if its assigned scope is
+  fully verified; continue with pending batches.
 * `REVIEW: FINDINGS (n)` — judge each finding against the actual code. Fix the ones
   that hold. For ones that do not hold, write down a one-line reason and dismiss them.
-  Then start the next round with the updated context.
+  Then re-review the affected batch with the updated context.
+* `REVIEW: INCOMPLETE` — preserve confirmed findings and the reported progress;
+  stop and report the handoff in §3.1.
 * Convention-derived findings follow the same verification rule and must cite both
   the changed `file:line` and the convention `file:line`. A finding that quotes a
   rule without a clause reference is not verifiable — dismiss it with a reason.
@@ -132,7 +132,8 @@ sequentially. Two narrow delegations finish faster than one broad one that thras
 
 Verify the run actually happened before trusting the verdict:
 
-* The response's last line must be exactly `REVIEW: PASS` or `REVIEW: FINDINGS (n)`.
+* The response's last line must be exactly `REVIEW: PASS`, `REVIEW: FINDINGS (n)`,
+  or `REVIEW: INCOMPLETE`.
   Anything else — empty, truncated, prose only — is an **incomplete run**, not a
   result. Handle it per §3.1; do not treat it as PASS and do not guess findings.
 * Check the `Context:` line against what the task actually required. If the reviewer
@@ -143,63 +144,36 @@ Verify the run actually happened before trusting the verdict:
 
 ## 3.1 Timeout and incomplete runs
 
-There is no per-call timeout switch in this protocol. Bound the work and make the
-outcome judgeable instead:
+An interrupted, missing or malformed response is incomplete, not a pass. A
+timeout may be retried once only if that batch still has delegation and
+read/search budget; retries consume that budget. If actual prior tool usage
+cannot be established after an interruption, stop instead of guessing the
+remaining budget. Exhaustion, missing critical evidence or an unsafe split
+stops the review.
 
-* **Hard ceiling (host-side, when available).** In the Copilot CLI, `/subagents`
-  exposes `timeoutSeconds`, `maxConcurrentSubagents`, `maxTotalSubagents`, and
-  `maxAiCredits`. Set `timeoutSeconds` to 180–300 and
-  `maxConcurrentSubagents` to 1 for review work. These are runtime settings, not
-  something this skill or the agent body can set. In VS Code the equivalent panel
-  was not confirmed; do not claim it exists.
-* **Soft ceiling (this protocol).** An incomplete run is one that returns without
-  a verdict line, or one that reports far fewer `Context:` paths than the task
-  required. Treat both identically.
-
-Recovery is bounded and never a loop:
-
-1. **First incomplete run** — re-delegate the same surface once, with the packet
-   unchanged plus a narrowed scope naming the 3–5 files to read and the rest to
-   skip.
-2. **Second incomplete run** — stop that surface. Record it under the final report
-   as `Unverified: review timed out — <surface> not covered`. Move to the next
-   surface. Do not retry with a different model, and do not widen the read budget.
-3. **Count it.** Every re-delegation of §3.1 consumes one of the 3 rounds in §4.
-   A timeout is not a free retry: the whole run shares
-   `chat.agent.maxRequests` (default 25), so unlogged retries truncate the task
-   instead of finishing it.
-
-Do not write time limits into the delegation text. The model has no reliable wall
-clock; a stated deadline only spends context and changes nothing.
+In the final response give a resumable handoff: the actual limiting reason;
+completed batches and their results; current batch and checked file ranges;
+confirmed findings and their disposition; unverified and pending ranges; and
+the precise next step. State that overall review is incomplete, never PASS.
+Do not label every incomplete response a timeout. Resumption requires a new
+execution opportunity and must not bypass the current budget.
 
 ## 4. Termination
 
-Stop when either condition is met:
-
-* The shawnliu1979-reviewer returns `REVIEW: PASS`.
-* **3 rounds** have been completed. This is a hard cap.
-
-On hitting the cap, stop editing. Output a short unresolved-items list and state that
-the loop was capped. Do not start a fourth round, do not silently continue, and do
-not claim the change passed review. This includes rounds consumed by §3.1 retries.
-
-Be aware that `chat.agent.maxRequests` defaults to **25** for the whole run. A loop
-that thrashes can exhaust this budget and be truncated mid-task. Three rounds is
-deliberately conservative.
+Stop successfully only after every required batch passes. Stop incomplete on a
+limit or unresolved coverage, using the handoff in §3.1. Never exceed a batch's
+3 delegations or its cumulative read/search budget.
 
 ## 5. Guardrails
 
-* **Delegate once, not once per file.** The reviewer gets the whole change in one
-  call. Three delegations for three files triples the cost and finds the same
-  problems.
+* Group related changes within the batch limits; do not delegate separately per
+  file unless the limits or required coverage make it necessary.
 * **Truncate the context you pass.** The packet carries paths and digests, not file
   bodies. Pasting a full file into the delegation prompt pays for it twice: once in
   your context, once in the reviewer's.
-* **Do not re-supply unchanged context on a second round.** Send only what the fixes
-  touched plus the previous findings. A full re-brief every round is the single
-  largest avoidable cost in a 3-round loop.
-* **Stop at PASS.** Do not run a confirmation round after `REVIEW: PASS`, and do not
-  start a round just because a previous one was skipped.
+* Each invocation is stateless: resend the compact context needed for that batch,
+  previous findings, covered ranges and remaining budget.
+* Do not re-review a passed batch unless subsequent fixes affect its coverage.
 * The shawnliu1979-reviewer is read-only by construction (`tools: ['read', 'search']`). Do not
   ask it to fix anything, and do not try to widen its tools to make it do so.
 * Instructions are guidance, not enforcement. Verify in the tool activity that a

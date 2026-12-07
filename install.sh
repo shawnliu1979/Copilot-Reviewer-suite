@@ -8,7 +8,7 @@
 # Copilot Reviewer 套件安装脚本
 #
 #   默认安装到用户级 ~/.copilot/；用 --project 安装到项目级 <repo>/.github/
-#   只复制本脚本所在目录内的模板文件：不联网、不装依赖、不改 VS Code 设置。
+#   安装 agent、skill 和 Hook：不联网、不装依赖、不改 VS Code 设置。
 #
 #   安全护栏：--dry-run 只打印不写入；同名文件默认跳过，需 --force 才覆盖。
 
@@ -30,6 +30,9 @@ usage() {
 
 环境变量:
   COPILOT_HOME               覆盖用户级根目录（默认 $HOME/.copilot）
+
+依赖:
+  python3                    用于生成 Hook 配置及运行 Hook
 
 示例:
   ./install.sh                            # 用户级（默认）
@@ -110,17 +113,31 @@ else
   SCOPE_DESC="项目级 (project) —— 仅在 $PROJECT_DIR 生效"
 fi
 
+if [[ "$ROOT" != /* ]]; then
+  ROOT="$PWD/$ROOT"
+  AGENTS_DIR="$ROOT/agents"
+  SKILLS_DIR="$ROOT/skills"
+fi
+HOOKS_DIR="$ROOT/hooks"
+
 # --- 模板完整性 ---
 for required in \
   "$KIT_DIR/agents/shawnliu1979-reviewer.agent.md" \
   "$KIT_DIR/agents/shawnliu1979-implementer.agent.md" \
-  "$KIT_DIR/skills/shawnliu1979-review-loop/SKILL.md"
+  "$KIT_DIR/skills/shawnliu1979-review-loop/SKILL.md" \
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" \
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py"
 do
   if [[ ! -f "$required" ]]; then
     printf '错误：缺少模板文件 %s\n' "$required" >&2
     exit 1
   fi
 done
+
+if [[ $DRY_RUN -eq 0 ]] && ! command -v python3 >/dev/null 2>&1; then
+  printf '错误：安装 Hook 需要 python3，请先安装 Python 3。\n' >&2
+  exit 1
+fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
   MODE_DESC="DRY-RUN（只打印，不写入）"
@@ -174,8 +191,37 @@ install_file() {
   fi
 }
 
+install_hook_config() {
+  local dst="$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json"
+  if [[ -e "$dst" && $FORCE -eq 0 ]]; then
+    printf '  SKIP (exists)  %s   [用 --force 覆盖]\n' "$dst"
+    COUNT_SKIP=$((COUNT_SKIP + 1))
+    return
+  fi
+  if [[ -e "$dst" ]]; then
+    printf '  OVERWRITE  %s\n' "$dst"
+  else
+    printf '  CREATE  %s\n' "$dst"
+  fi
+  if [[ $DRY_RUN -eq 0 ]]; then
+    python3 - "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.py" "$dst" <<'PY'
+import json
+import shlex
+import sys
+from pathlib import Path
+
+template, script, destination = map(Path, sys.argv[1:])
+config = json.loads(template.read_text(encoding="utf-8"))
+config["hooks"]["preToolUse"][0]["command"] = f"python3 {shlex.quote(str(script.resolve()))}"
+destination.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+PY
+  fi
+  COUNT_COPY=$((COUNT_COPY + 1))
+}
+
 make_dir "$AGENTS_DIR"
 make_dir "$SKILLS_DIR"
+make_dir "$HOOKS_DIR"
 
 for src in "$KIT_DIR/agents/"*.agent.md; do
   [[ -f "$src" ]] || continue
@@ -189,7 +235,10 @@ while IFS= read -r -d '' src; do
   install_file "$src" "$SKILLS_DIR/$rel"
 done < <(find "$KIT_DIR/skills" -type f -print0)
 
-printf '\n汇总: 复制 %d, 跳过 %d\n' "$COUNT_COPY" "$COUNT_SKIP"
+install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.py"
+install_hook_config
+
+printf '\n汇总: 安装 %d, 跳过 %d\n' "$COUNT_COPY" "$COUNT_SKIP"
 if [[ $DRY_RUN -eq 1 ]]; then
   printf '（DRY-RUN：以上均未实际执行；去掉 --dry-run 才会写入。）\n'
 else

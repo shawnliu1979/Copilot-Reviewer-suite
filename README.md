@@ -1,12 +1,12 @@
 # Copilot Reviewer 套件
 
-一套可移植的 Copilot 配置模板：一个**通用的只读 reviewer 子 agent**（代码与文档都审），加上一个**主 agent 调用协议 skill**。装好之后，每次改动都会自动被审一遍，直到通过或达到轮次上限。
+一套可移植的 Copilot 配置模板：一个**通用的只读 reviewer 子 agent**（代码与文档都审），加上一个**主 agent 调用协议 skill**。改动按风险和规模决定是否审查，大改动分批审查。
 
 **它解决什么问题**
 
-* **不会漏审。** 改动一落地就自动委派审查，不依赖你记得去 review。
+* **按需审查。** 小型非行为改动可跳过；其余改动按批委派审查，未完成时报告剩余范围。
 * **审查者动不了手。** reviewer 只有 `read` / `search` 两个工具，想改也改不了，不会顺手改坏代码。
-* **结果可判定。** 输出以 `REVIEW: PASS` 或 `REVIEW: FINDINGS (n)` 结尾，主 agent 和人都能一眼看出过没过。
+* **结果可判定。** reviewer 输出 `REVIEW: PASS`、`REVIEW: FINDINGS (n)` 或 `REVIEW: INCOMPLETE`。
 * **规约可落地。** 你在项目根 README 里登记规约文件，reviewer 就按你项目的规矩审，而不是套用通用口味。
 * **不会重复劳动。** 分析、改代码、跑命令都在主 agent 一个上下文里完成，只有 review 交给子 agent。`shawnliu1979-implementer` 禁止被当作子 agent 拉起，避免「你分析一遍、子 agent 再分析一遍」。
 * **不依赖外部服务。** 全部能力来自 Copilot harness 内置工具，不需要 MCP，不出网。
@@ -14,7 +14,7 @@
 
 同一套文件可安装到**用户级**（默认，跨所有工作区）或**项目级**（`--project`，仅当前仓库）。所有条目统一带 `shawnliu1979-` 前缀，避免与团队仓库、插件或 marketplace 里的同名条目冲突。
 
-本目录只是模板文件，**不会自动生效**，需要你运行 `install.sh`。脚本只复制 3 个文件到目标配置目录，不安装运行时、不下载依赖、不修改 VS Code 设置，默认不覆盖同名文件。
+本目录只是模板文件，**不会自动生效**，需要你运行 `install.sh`。脚本安装 agent、skill 和 Hook，不下载依赖、不修改 VS Code 设置，默认不覆盖同名文件。安装及运行 Hook 需要 Python 3。
 
 ## 1. 目录与路径映射
 
@@ -27,6 +27,9 @@ copilot-user-kit/
 ├── agents/
 │   ├── shawnliu1979-reviewer.agent.md      # 只读审核者
 │   └── shawnliu1979-implementer.agent.md   # 主 agent
+├── hooks/
+│   ├── shawnliu1979-reviewer-watchdog.json # Hook 配置模板
+│   └── shawnliu1979-reviewer-watchdog.py   # 重复读取检查
 └── skills/
     └── shawnliu1979-review-loop/
         └── SKILL.md                        # 主 agent 的调用协议
@@ -39,6 +42,7 @@ copilot-user-kit/
 | 目标根 | `~/.copilot/` | `<repo>/.github/` |
 | 自定义 agent | `~/.copilot/agents/*.agent.md` | `<repo>/.github/agents/*.agent.md` |
 | Skill | `~/.copilot/skills/<name>/SKILL.md` | `<repo>/.github/skills/<name>/SKILL.md` |
+| Hook | `~/.copilot/hooks/` | `<repo>/.github/hooks/` |
 | 生效范围 | 跨所有工作区 | 仅当前仓库，可进版本库共享 |
 
 用户级根目录可用环境变量 `COPILOT_HOME` 覆盖（默认 `$HOME/.copilot`）。
@@ -96,6 +100,7 @@ chmod +x install.sh       # 只需一次
 1. 运行 `Chat: Open Customizations`。
 2. **Agents** 里能看到 `shawnliu1979-implementer`（reviewer 因 `user-invocable: false` 不进入下拉框，在自定义编辑器里可见）。
 3. **Skills** 里能看到 `shawnliu1979-review-loop`。
+4. **Hooks** 里能看到 `shawnliu1979-reviewer-watchdog`。
 
 项目级安装必须在**以该仓库为工作区打开的窗口**里验证。
 
@@ -103,13 +108,20 @@ chmod +x install.sh       # 只需一次
 
 ## 4. 使用方式
 
-* **推荐**：Agent 下拉框选 `shawnliu1979-implementer`，正常下任务。**分析、规划、改代码、跑命令全部在它自己上下文里完成**，只有 review 才委派给 reviewer。它固定加载调用协议，改动完成后自动审查，直到 `REVIEW: PASS` 或满 3 轮。
+* **推荐**：Agent 下拉框选 `shawnliu1979-implementer`，正常下任务。分析、改代码和跑命令在主 agent 完成；符合条件时按批委派 reviewer，每批最多 3 次委派。
 * **不要用默认 agent 去"委派 implementer 改代码"**。`shawnliu1979-implementer` 带 `disable-model-invocation: true`，模型不能把它当子 agent 拉起，只能由你在下拉框里选。这是刻意的：两个 agent 各读一遍同样的文件再得出同样结论，等于把分析成本付两遍。
 * **不切 agent**：保持通用 agent，在任务里显式写 `/shawnliu1979-review-loop`，或直接写「完成后委派 shawnliu1979-reviewer 子 agent 审查」。
-* **小改动可以跳过审查**。协议按风险分级：拼写/注释/格式/单行配置值跳过并说明原因；单文件局部改动跑一轮；新行为、API 变更、安全相关、跨文件重构才跑完整 3 轮。跳过是一个要报告的决定，不是静默省略。
+* **启动条件**：仅一个文件、增删合计不超过 20 行，且只有拼写、注释、格式或不影响行为的文档修改时，可以跳过并说明原因。其他改动、行为或安全相关改动，以及用户明确要求审查时，均需审查。
+* **大改动分批**：每批最多 3 个变更文件、200 行增删；每批最多 12 次读取、3 次定向搜索，含重试与失败调用。无法完成时报告原因、进度及续接位置。
 * Skill 的 `description` 支持按相关性自动加载，但「发现 ≠ 保证每次都调用」。要可靠触发，请显式点名并使用全名。
 
 **装好之后还有一步**：若希望 reviewer 按你项目的规约审查，需要在项目根 README 里登记规约索引，见下一节。不登记不会报错，但规约检查会整体跳过。
+
+### 重复读取 Hook
+
+安装脚本会同时安装 Hook。它只检查 `shawnliu1979-reviewer` 的 `view`：相同文件、区间和读取选项的第二次调用会被拒绝，并提示复用已有结果、继续审查；结果不可用时，可在预算内重读一次。该次重读后的重复调用仍会被拒绝。主 Agent 和其他 Agent 不受影响。
+
+Hook 只拒绝工具调用，**不保证 reviewer 遵循提示或停止推理**；它不实现跨委派的批次预算、搜索预算或硬超时。需要 Python 3 和启用 Hook 的环境；命令错误会拒绝该次工具调用，而 Hook 超时可能放行。状态仅保存 Agent 和路径区间的哈希及重读状态到 `$COPILOT_HOME/reviewer-watchdog/`（默认 `~/.copilot/reviewer-watchdog/`），下次运行时清理超过 24 小时的记录。它不保存读取结果，也无法判断首次读取是否成功或重读是否必要；预算不足或证据仍不可用时，未核实内容应记入 `Unverified`，结果为 `REVIEW: INCOMPLETE`。
 
 ## 5. 规约登记（项目根 README）
 
@@ -166,13 +178,13 @@ END agent-review-conventions -->
 ## 6. 已知限制
 
 1. **指令是软约束。** 官方原话：*Instructions guide the model. They don't guarantee compliance*。若发现主 agent 跳过 review，用工具活动记录确认，并在任务 prompt 里显式点名。真正硬的只有 `tools` 白名单与 `disable-model-invocation`。
-2. **单次 `read` 约 20KB 截断。** 更大的文件会被切成多段。协议要求超过 20KB 的参考文件先由主 agent 压成摘要，否则 reviewer 会反复分段读，表现为响应很慢。
-3. **子 agent 超时没有统一开关。** Copilot CLI 的 `/subagents` 提供 `timeoutSeconds`、`maxConcurrentSubagents`、`maxTotalSubagents`、`maxAiCredits`；VS Code 侧是否有等价面板未确认。agent body 与 skill 都设置不了，只能靠协议兜底（重试一次、记入 Unverified、计入 3 轮上限）。
+2. **大文件读取受限。** 超过 20KB 的文件按相关区间读取，每批最多 3 个区间；摘要不能代替核对关键原始证据。读取预算是协议约定，并非运行时强制。
+3. **超时由运行环境处理。** 本协议不能设置硬超时；遇到中断或预算耗尽时报告未完成及续接信息。
 4. **`chat.agent.maxRequests` 默认 25**，是整轮请求预算而非 review 轮次。循环反复会撞上并被截断，而不是优雅收尾。
 5. **subagent 不继承项目指令。** `include-custom-instructions` 运行时不转发，用户级指令位于工作区外、reviewer 读不到，只能由主 agent 在委派文本中原样附上。
 6. **未登记即不检查。** 项目根 README 没有登记块时，规约检查整体跳过，不猜、不编造。
 7. **企业策略可能限制自定义 agent 与 skill。** 加载失败先查组织策略。
-8. **只装一处。** 用户级与项目级都装同名条目会出现重复，保留一处即可（卸载就是删掉对应目录下的那 3 个文件）。
+8. **只装一处。** 用户级与项目级都装同名条目会出现重复，保留一处即可。卸载时删除对应目录下的两个 agent 文件、skill 目录及两个 Hook 文件。
 
 设计取舍与字段兼容性说明见 [docs/DESIGN.md](./docs/DESIGN.md)。
 
@@ -184,12 +196,12 @@ END agent-review-conventions -->
 |---|---|
 | 小改动跳过 review 循环 | 最大的一笔。拼写、注释、格式改完直接报结论并说明跳过原因 |
 | 变更文件清单用 `git status --porcelain` 的输出 | 避免来回补文件、反复重发上下文 |
-| 一个改动只委派一次，不要按文件拆 | 三次委派 = 三份系统提示 + 三份上下文包 |
-| 第二、三轮只发「改动部分 + 上轮结论」 | 不要每轮重发完整上下文包，这是 3 轮循环里最大的可避免开销 |
-| 参考文件超过 20KB 先压成摘要 | 否则 reviewer 反复分段读同一文件，读的每一次都算 token |
-| 单次委派 ≤2 个核对维度、≤5 个参考文件 | 维度越多，reviewer 的探索越多，工具调用呈平方增长 |
+| 按批次合并相关改动 | 避免不必要的重复委派，同时不超过批次上限 |
+| 后续轮次传精简但完整的批次上下文 | 保留必要的范围、上轮结论和剩余预算 |
+| 大参考文件提供相关区间或摘要 | 帮助定位，同时保留原始证据核对 |
+| 单次委派 ≤2 个核对维度、≤5 个参考文件 | 控制单次探索范围，必要时分批覆盖 |
 | 委派文本里只放路径，不要贴文件全文 | 贴进委派的内容会被计两次：一次给你，一次给 reviewer |
-| `REVIEW: PASS` 后立刻停 | 不要跑「确认轮」，也不要因为上一轮跳过了就补一轮 |
+| 每批通过后不重复审查 | 除非后续修复影响该批范围 |
 
 另外，reviewer 的模型可单独指定（CLI 下 `/subagents` 的 model 项）。给 review 指一个便宜但 tool-calling 稳定的模型，通常比给主 agent 降级更划算——主 agent 降级会拉长分析、抵消省下的钱。
 
@@ -200,7 +212,9 @@ END agent-review-conventions -->
 | `install.sh` | 安装脚本。默认用户级，`--project` 切项目级；支持 dry-run / force / help |
 | `agents/shawnliu1979-reviewer.agent.md` | 只读审核者。代码 + 文档审核清单、上下文启动协议与读取限额、索引驱动的规约检查、结构化 finding 格式 |
 | `agents/shawnliu1979-implementer.agent.md` | 主 agent。持有工作树写权限，通过 `skills` 固定加载调用协议 |
-| `skills/shawnliu1979-review-loop/SKILL.md` | 主 agent 如何调用 reviewer：五要素委派包、粒度上限、结果核验、超时降级、3 轮上限 |
+| `skills/shawnliu1979-review-loop/SKILL.md` | 主 agent 如何调用 reviewer：启动条件、分批预算、结果核验和中断续接 |
+| `hooks/` | reviewer 重复读取 Hook，随套件安装 |
+| `tests/` | Hook 和安装脚本的本地测试 |
 | `README` 第 5 节代码块 | 规约登记块原文，也是唯一副本。**不安装**，手工追加到项目根 README |
 | `docs/DESIGN.md` | 设计决策、字段兼容性、性能取舍与行为级验收清单 |
 | `LICENSE` | GPL-3.0 官方许可原文 |

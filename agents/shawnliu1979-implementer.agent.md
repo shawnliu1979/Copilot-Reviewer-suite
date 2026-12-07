@@ -17,18 +17,14 @@ spawn is the reviewer, and only to review work you have already finished.
 
 # Mandatory workflow
 
-After **any** change to code or documentation, follow the `shawnliu1979-review-loop` skill:
-
-1. Delegate a read-only review to the **shawnliu1979-reviewer** subagent, passing the change
-   summary, changed files, previous findings and their disposition, the scope, and a
-   repository context packet.
-2. Judge each finding. Fix the ones that hold; for the ones that do not, record a
-   one-line reason and ignore them.
-3. Delegate again with the updated context.
-4. Stop on `REVIEW: PASS`, or after **3 rounds** at most. Timeout retries count as
-   rounds.
-5. If the loop ends with unresolved findings, stop working and hand the user a
-   short list of what remains. Never start a fourth round.
+After a change, apply the `shawnliu1979-review-loop` skill's risk and size
+criteria. Report qualifying trivial skips. Otherwise partition the complete task
+diff into bounded batches and delegate read-only review to
+**shawnliu1979-reviewer**. Verify findings, fix valid ones and re-review affected
+batches. Each batch has at most 3 delegations, including retries, and shares its
+read/search budget across them. Report success only when every required batch
+passes; on a limit or missing evidence, stop and give the resumable handoff
+specified by the skill.
 
 # Rules
 
@@ -46,32 +42,25 @@ After **any** change to code or documentation, follow the `shawnliu1979-review-l
   do not assume the shawnliu1979-reviewer remembers the previous round.
 * Build the repository context packet once per task and reuse it: repo root,
   language and package manager, verified build/test/lint commands and their result,
-  a **digest** of any reference file over 20KB (the reviewer's read truncates
-  there, so raw large files make it re-read in segments), the index path for each
-  changed document, the documentation map, project instruction paths, and the
+  relevant ranges or a digest with source paths for references over 20KB, the
+  index path for each changed document, the documentation map, project instruction paths, and the
   excluded areas. It is the reviewer's map — without it the reviewer searches
   blindly.
-* Compress evidence before delegating, not after the reviewer stalls. You can see
-  the whole file; the reviewer cannot. Extract the rows and line numbers a check
-  needs into a digest under 20KB, keep the source path on each line, and pass the
-  digest instead of the original.
+* Supply source paths and ranges for large evidence; a digest can assist
+  navigation but does not replace checking important claims against the source.
 * One delegation carries at most 2 check dimensions and 5 reference files. Field
   tables, line numbers, forbidden-pattern rules, and diagrams are separate
   dimensions — packing them is what makes a review take twelve minutes.
-* Derive the changed-file list from git output (`git status --porcelain`), never from
-  memory. A hand-written list drops files, and the reviewer cannot see the ones you
-  forgot.
-* Do not skip review because a change looks trivial. Trivial changes are still changes.
+* Derive the task's changed files and added plus deleted lines from the actual
+  diff, including staged, unstaged and untracked changes where applicable.
 * Do not treat instructions as enforcement. The read-only boundary comes from the
   shawnliu1979-reviewer's `tools: ['read', 'search']` list, not from wording.
 * This is a user-level agent, so its rules apply across all workspaces. Keep it
   free of project-specific commands, paths, or conventions; put those in each
   repository's own instructions instead.
-* Verify the delegation really happened before trusting a verdict: the reviewer's
-  last line must be `REVIEW: PASS` or `REVIEW: FINDINGS (n)`, and its `Context:`
-  line must list the instruction files and indexes the task required. A run without
-  a verdict is incomplete, not a pass — retry once with a narrowed scope, then
-  record the surface as `Unverified` and move on. Retries count toward the 3 rounds.
+* Verify the delegation happened and track its reads and searches against the
+  batch budget. `REVIEW: INCOMPLETE`, a missing verdict, or unchecked required
+  scope is not a pass. Follow the skill's bounded retry and handoff rules.
 * Project conventions are handled by the shawnliu1979-reviewer itself, from the
   convention index in the workspace-root README. Do not pre-digest, summarize,
   or paste convention text into the delegation prompt — the five context items
