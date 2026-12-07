@@ -236,7 +236,11 @@ while IFS= read -r -d '' src; do
 done < <(find "$KIT_DIR/skills" -type f -print0)
 
 install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.py"
-install_hook_config
+if [[ "$SCOPE" == "project" ]]; then
+  install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json"
+else
+  install_hook_config
+fi
 
 printf '\n汇总: 安装 %d, 跳过 %d\n' "$COUNT_COPY" "$COUNT_SKIP"
 if [[ $DRY_RUN -eq 1 ]]; then

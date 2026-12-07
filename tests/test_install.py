@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -30,17 +31,32 @@ class InstallTest(unittest.TestCase):
                     script_path = hook_dir / "shawnliu1979-reviewer-watchdog.py"
                     config = json.loads(config_path.read_text())
                     command = config["hooks"]["preToolUse"][0]["command"]
-                    self.assertEqual(shlex.split(command), ["python3", str(script_path.resolve())])
+                    script_arg = (
+                        ".github/hooks/shawnliu1979-reviewer-watchdog.py"
+                        if scope == "project" else str(script_path.resolve())
+                    )
+                    self.assertEqual(shlex.split(command), ["python3", script_arg])
                     event = {
                         "agentType": "shawnliu1979-reviewer", "agentId": "reviewer-1",
                         "toolName": "view", "cwd": str(root), "toolArgs": {"path": "file.txt"},
                     }
                     for expected in (None, "deny", None, "deny"):
                         result = subprocess.run(
-                            shlex.split(command), cwd=root, env=env, input=json.dumps(event),
+                            command, shell=True, cwd=target if scope == "project" else root,
+                            env=env, input=json.dumps(event),
                             text=True, capture_output=True, check=True,
                         )
                         self.assertEqual(json.loads(result.stdout).get("permissionDecision"), expected)
+
+                    if scope == "project":
+                        relocated = root / "relocated project"
+                        shutil.copytree(target, relocated)
+                        event.update(agentId="relocated-reviewer", cwd=str(relocated))
+                        result = subprocess.run(
+                            command, shell=True, cwd=relocated, env=env, input=json.dumps(event),
+                            text=True, capture_output=True, check=True,
+                        )
+                        self.assertEqual(json.loads(result.stdout), {})
 
                     config_path.write_text("existing config")
                     script_path.write_text("existing script")
@@ -50,7 +66,7 @@ class InstallTest(unittest.TestCase):
                     subprocess.run([str(INSTALL), *args, "--force"], env=env, check=True, capture_output=True)
                     self.assertEqual(
                         shlex.split(json.loads(config_path.read_text())["hooks"]["preToolUse"][0]["command"]),
-                        ["python3", str(script_path.resolve())],
+                        ["python3", script_arg],
                     )
                     self.assertNotEqual(script_path.read_text(), "existing script")
 
