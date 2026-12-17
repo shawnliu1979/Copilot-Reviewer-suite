@@ -32,7 +32,7 @@ usage() {
   COPILOT_HOME               覆盖用户级根目录（默认 $HOME/.copilot）
 
 依赖:
-  python3                    用于生成 Hook 配置及运行 Hook
+  Python 3 和 sqlite3        用于运行 Hook；不可用时 Hook 放行并告警
 
 示例:
   ./install.sh                            # 用户级（默认）
@@ -126,7 +126,10 @@ for required in \
   "$KIT_DIR/agents/shawnliu1979-implementer.agent.md" \
   "$KIT_DIR/skills/shawnliu1979-review-loop/SKILL.md" \
   "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" \
-  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py"
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog-user.json" \
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py" \
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.sh" \
+  "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.ps1"
 do
   if [[ ! -f "$required" ]]; then
     printf '错误：缺少模板文件 %s\n' "$required" >&2
@@ -134,9 +137,25 @@ do
   fi
 done
 
-if [[ $DRY_RUN -eq 0 ]] && ! command -v python3 >/dev/null 2>&1; then
-  printf '错误：安装 Hook 需要 python3，请先安装 Python 3。\n' >&2
-  exit 1
+PYTHON_PATH=""
+for candidate in python3 python py; do
+  if ! command -v "$candidate" >/dev/null 2>&1; then
+    continue
+  fi
+  if { [[ "$candidate" == "py" ]] && "$candidate" -3 -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 6))'; } >/dev/null 2>&1 ||
+     { [[ "$candidate" != "py" ]] && "$candidate" -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 6))'; } >/dev/null 2>&1; then
+    PYTHON_PATH="$(command -v "$candidate")"
+    break
+  fi
+done
+if [[ -n "$PYTHON_PATH" ]]; then
+  printf 'Python: %s\n' "$PYTHON_PATH"
+else
+  printf '警告：未找到可运行且带 sqlite3 的 Python 3，reviewer Hook 将不拦截；请安装后重新打开会话。\n' >&2
+  if [[ $DRY_RUN -eq 0 && $FORCE -eq 0 && -e "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json" ]]; then
+    printf '错误：已有 Hook 配置默认不会覆盖，无法保证非阻塞；请检查后使用 --force。\n' >&2
+    exit 1
+  fi
 fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
@@ -191,34 +210,6 @@ install_file() {
   fi
 }
 
-install_hook_config() {
-  local dst="$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json"
-  if [[ -e "$dst" && $FORCE -eq 0 ]]; then
-    printf '  SKIP (exists)  %s   [用 --force 覆盖]\n' "$dst"
-    COUNT_SKIP=$((COUNT_SKIP + 1))
-    return
-  fi
-  if [[ -e "$dst" ]]; then
-    printf '  OVERWRITE  %s\n' "$dst"
-  else
-    printf '  CREATE  %s\n' "$dst"
-  fi
-  if [[ $DRY_RUN -eq 0 ]]; then
-    python3 - "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.py" "$dst" <<'PY'
-import json
-import shlex
-import sys
-from pathlib import Path
-
-template, script, destination = map(Path, sys.argv[1:])
-config = json.loads(template.read_text(encoding="utf-8"))
-config["hooks"]["preToolUse"][0]["command"] = f"python3 {shlex.quote(str(script.resolve()))}"
-destination.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-PY
-  fi
-  COUNT_COPY=$((COUNT_COPY + 1))
-}
-
 make_dir "$AGENTS_DIR"
 make_dir "$SKILLS_DIR"
 make_dir "$HOOKS_DIR"
@@ -236,10 +227,12 @@ while IFS= read -r -d '' src; do
 done < <(find "$KIT_DIR/skills" -type f -print0)
 
 install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.py" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.py"
+install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.sh" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.sh"
+install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.ps1" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.ps1"
 if [[ "$SCOPE" == "project" ]]; then
   install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog.json" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json"
 else
-  install_hook_config
+  install_file "$KIT_DIR/hooks/shawnliu1979-reviewer-watchdog-user.json" "$HOOKS_DIR/shawnliu1979-reviewer-watchdog.json"
 fi
 
 printf '\n汇总: 安装 %d, 跳过 %d\n' "$COUNT_COPY" "$COUNT_SKIP"

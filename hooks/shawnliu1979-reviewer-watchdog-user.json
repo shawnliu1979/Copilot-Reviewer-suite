@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "base=${COPILOT_HOME:-$HOME/.copilot}/hooks; wrapper=$base/shawnliu1979-reviewer-watchdog.sh; if [ -f \"$wrapper\" ]; then . \"$wrapper\" \"$base/shawnliu1979-reviewer-watchdog.py\"; else printf 'WARNING: reviewer watchdog unavailable: launcher missing.\\n' >&2; printf '{}\\n'; fi",
+        "powershell": "$base = if ($env:COPILOT_HOME) { Join-Path $env:COPILOT_HOME 'hooks' } else { Join-Path $HOME '.copilot/hooks' }; $wrapper = Join-Path $base 'shawnliu1979-reviewer-watchdog.ps1'; if (Test-Path -LiteralPath $wrapper -PathType Leaf) { & $wrapper (Join-Path $base 'shawnliu1979-reviewer-watchdog.py'); exit $LASTEXITCODE } else { [Console]::Error.WriteLine('WARNING: reviewer watchdog unavailable: launcher missing.'); Write-Output '{}' }",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

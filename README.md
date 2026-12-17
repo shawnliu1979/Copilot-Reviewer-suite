@@ -14,7 +14,7 @@
 
 同一套文件可安装到**用户级**（默认，跨所有工作区）或**项目级**（`--project`，仅当前仓库）。所有条目统一带 `shawnliu1979-` 前缀，避免与团队仓库、插件或 marketplace 里的同名条目冲突。
 
-本目录只是模板文件，**不会自动生效**，需要你运行 `install.sh`。脚本安装 agent、skill 和 Hook，不下载依赖、不修改 VS Code 设置，默认不覆盖同名文件。安装及运行 Hook 需要 Python 3。
+本目录只是模板文件，**不会自动生效**，需要你运行 `install.sh`。脚本安装 agent、skill 和 Hook，不下载依赖、不修改 VS Code 设置，默认不覆盖同名文件。Hook 运行需要带 sqlite3 的 Python 3，缺失时告警并放行。
 
 ## 1. 目录与路径映射
 
@@ -29,7 +29,10 @@ copilot-user-kit/
 │   └── shawnliu1979-implementer.agent.md   # 主 agent
 ├── hooks/
 │   ├── shawnliu1979-reviewer-watchdog.json # Hook 配置模板
-│   └── shawnliu1979-reviewer-watchdog.py   # 重复读取检查
+│   ├── shawnliu1979-reviewer-watchdog-user.json # 用户级配置模板
+│   ├── shawnliu1979-reviewer-watchdog.py   # 重复读取检查
+│   ├── shawnliu1979-reviewer-watchdog.sh   # Unix 启动器
+│   └── shawnliu1979-reviewer-watchdog.ps1  # Windows 启动器
 └── skills/
     └── shawnliu1979-review-loop/
         └── SKILL.md                        # 主 agent 的调用协议
@@ -46,7 +49,7 @@ copilot-user-kit/
 | 生效范围 | 跨所有工作区 | 仅当前仓库，可进版本库共享 |
 
 用户级根目录可用环境变量 `COPILOT_HOME` 覆盖（默认 `$HOME/.copilot`）。
-项目级 Hook 使用相对仓库根目录的脚本路径；用户级 Hook 使用本机安装路径。
+项目级 Hook 使用相对仓库根目录的脚本路径；用户级 Hook 从运行环境获取安装路径。
 
 ### 命名约定
 
@@ -122,7 +125,7 @@ chmod +x install.sh       # 只需一次
 
 安装脚本会同时安装 Hook。它只检查 `shawnliu1979-reviewer` 的 `view`：相同文件、区间和读取选项的第二次调用会被拒绝，并提示复用已有结果、继续审查；结果不可用时，可在预算内重读一次。该次重读后的重复调用仍会被拒绝。主 Agent 和其他 Agent 不受影响。
 
-Hook 只拒绝工具调用，**不保证 reviewer 遵循提示或停止推理**；它不实现跨委派的批次预算、搜索预算或硬超时。需要 Python 3 和启用 Hook 的环境；命令错误会拒绝该次工具调用，而 Hook 超时可能放行。状态仅保存 Agent 和路径区间的哈希及重读状态到 `$COPILOT_HOME/reviewer-watchdog/`（默认 `~/.copilot/reviewer-watchdog/`），下次运行时清理超过 24 小时的记录。它不保存读取结果，也无法判断首次读取是否成功或重读是否必要；预算不足或证据仍不可用时，未核实内容应记入 `Unverified`，结果为 `REVIEW: INCOMPLETE`。
+Hook 只拒绝工具调用，**不保证 reviewer 遵循提示或停止推理**；它不实现跨委派的批次预算、搜索预算或硬超时。安装时检测 Python 并显示路径；运行时找不到带 sqlite3 的 Python 3 或 Hook 文件缺失时，写入标准错误并放行，该组件不起作用。标准错误不保证在 VS Code 中可见；其他命令错误会拒绝该次工具调用，而 Hook 超时可能放行。状态仅保存 Agent 和路径区间的哈希及重读状态到 `$COPILOT_HOME/reviewer-watchdog/`（默认 `~/.copilot/reviewer-watchdog/`），下次运行时清理超过 24 小时的记录。它不保存读取结果，也无法判断首次读取是否成功或重读是否必要；预算不足或证据仍不可用时，未核实内容应记入 `Unverified`，结果为 `REVIEW: INCOMPLETE`。
 
 ## 5. 规约登记（项目根 README）
 
@@ -185,7 +188,7 @@ END agent-review-conventions -->
 5. **subagent 不继承项目指令。** `include-custom-instructions` 运行时不转发，用户级指令位于工作区外、reviewer 读不到，只能由主 agent 在委派文本中原样附上。
 6. **未登记即不检查。** 项目根 README 没有登记块时，规约检查整体跳过，不猜、不编造。
 7. **企业策略可能限制自定义 agent 与 skill。** 加载失败先查组织策略。
-8. **只装一处。** 用户级与项目级都装同名条目会出现重复，保留一处即可。卸载时删除对应目录下的两个 agent 文件、skill 目录及两个 Hook 文件。
+8. **只装一处。** 用户级与项目级都装同名条目会出现重复，保留一处即可。卸载时删除对应目录下的两个 agent 文件、skill 目录及 Hook 文件。
 
 设计取舍与字段兼容性说明见 [docs/DESIGN.md](./docs/DESIGN.md)。
 

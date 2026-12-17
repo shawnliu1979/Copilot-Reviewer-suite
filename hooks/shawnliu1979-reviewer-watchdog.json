@@ -4,7 +4,8 @@
     "preToolUse": [
       {
         "type": "command",
-        "command": "python3 .github/hooks/shawnliu1979-reviewer-watchdog.py",
+        "bash": "wrapper=.github/hooks/shawnliu1979-reviewer-watchdog.sh; if [ -f \"$wrapper\" ]; then . \"$wrapper\" .github/hooks/shawnliu1979-reviewer-watchdog.py; else printf 'WARNING: reviewer watchdog unavailable: launcher missing.\\n' >&2; printf '{}\\n'; fi",
+        "powershell": "$wrapper = '.github/hooks/shawnliu1979-reviewer-watchdog.ps1'; if (Test-Path -LiteralPath $wrapper -PathType Leaf) { & $wrapper '.github/hooks/shawnliu1979-reviewer-watchdog.py'; exit $LASTEXITCODE } else { [Console]::Error.WriteLine('WARNING: reviewer watchdog unavailable: launcher missing.'); Write-Output '{}' }",
         "timeoutSec": 5
       }
     ]
